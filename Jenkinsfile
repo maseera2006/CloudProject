@@ -1,4 +1,3 @@
-
 pipeline {
     agent any
 
@@ -9,21 +8,23 @@ pipeline {
             }
         }
 
-        stage('Docker Connection') {
-            steps {
-                sh 'docker ps'
-            }
-        }
-
         stage('Build') {
             steps {
                 sh 'docker build -t cloud-project-app .'
             }
         }
 
-        stage('Build Complete') {
+        stage('Deploy') {
             steps {
-                echo 'Docker image built successfully!'
+                sh 'docker rm -f cloud-project-deployed || true'
+                sh 'docker run -d --name cloud-project-deployed -p 5001:5000 cloud-project-app'
+            }
+        }
+
+        stage('Verify Deployment') {
+            steps {
+                sh 'docker ps'
+                echo 'Application deployed successfully!'
             }
         }
     }
