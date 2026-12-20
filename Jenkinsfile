@@ -14,6 +14,12 @@ pipeline {
             }
         }
 
+        stage('Test') {
+            steps {
+                sh 'docker run --rm cloud-project-app pytest -v'
+            }
+        }
+
         stage('Deploy') {
             steps {
                 sh 'docker rm -f cloud-project-deployed || true'
