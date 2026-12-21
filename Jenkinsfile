@@ -5,7 +5,7 @@ pipeline {
         stage('Checkout') {
             steps {
                 sh '''
-                    if ! echo "$REPO_URL" | grep -Eq '^https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/?$'; then
+                    if ! echo "$REPO_URL" | grep -Eq '^https://github[.]com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/?$'; then
                         echo "Invalid GitHub repository URL"
                         exit 1
                     fi
