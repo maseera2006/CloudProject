@@ -1,10 +1,14 @@
 
 from flask import Flask, render_template, request, jsonify
-import subprocess
+import requests
 import os
-import uuid
+import re
 
 app = Flask(__name__)
+
+JENKINS_URL = "http://host.docker.internal:8080"
+JENKINS_USER = os.getenv("JENKINS_USER")
+JENKINS_TOKEN = os.getenv("JENKINS_TOKEN")
 
 @app.route("/")
 def home():
@@ -12,34 +16,40 @@ def home():
 
 @app.route("/deploy", methods=["POST"])
 def deploy():
-    data = request.get_json()
+    data = request.get_json() or {}
     repo_url = data.get("repo_url", "").strip()
 
-    if not repo_url.startswith("https://github.com/"):
-        return jsonify({"message": "Invalid GitHub URL."}), 400
+    pattern = r"^https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/?$"
 
-    project_id = str(uuid.uuid4())[:8]
-    project_folder = os.path.join("repositories", project_id)
+    if not re.fullmatch(pattern, repo_url):
+        return jsonify({"message": "Invalid GitHub repository URL."}), 400
 
-    os.makedirs("repositories", exist_ok=True)
+    if not JENKINS_USER or not JENKINS_TOKEN:
+        return jsonify({"message": "Jenkins credentials are not configured."}), 500
 
     try:
-        subprocess.run(
-            ["git", "clone", "--depth", "1", repo_url, project_folder],
-            check=True,
-            capture_output=True,
-            text=True
+        response = requests.post(
+            f"{JENKINS_URL}/job/Cloud-Deployment-Pipeline/buildWithParameters",
+            data={"REPO_URL": repo_url},
+            auth=(JENKINS_USER, JENKINS_TOKEN),
+            timeout=15
         )
 
+        if response.status_code != 201:
+            return jsonify({
+                "message": "Could not trigger Jenkins build.",
+                "details": response.text[:300]
+            }), 500
+
         return jsonify({
-            "message": "Repository downloaded successfully!",
-            "project_id": project_id
+            "message": "Deployment pipeline started successfully!"
         })
 
-    except subprocess.CalledProcessError as error:
+    except requests.RequestException:
         return jsonify({
-            "message": "Could not download repository. Check the URL and repository access."
-        }), 400
+            "message": "Could not connect to Jenkins."
+        }), 500
+
 
 if __name__ == "__main__":
     app.run(host="0.0.0.0", port=5000)
