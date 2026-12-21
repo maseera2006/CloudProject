@@ -4,13 +4,21 @@ pipeline {
     stages {
         stage('Checkout') {
             steps {
-                echo 'Source code retrieved from GitHub.'
+                sh '''
+                    if ! echo "$REPO_URL" | grep -Eq '^https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/?$'; then
+                        echo "Invalid GitHub repository URL"
+                        exit 1
+                    fi
+
+                    rm -rf app-source
+                    git clone --depth 1 "$REPO_URL" app-source
+                '''
             }
         }
 
         stage('Build') {
             steps {
-                sh 'docker build -t cloud-project-app .'
+                sh 'docker build -t cloud-project-app ./app-source'
             }
         }
 
