@@ -30,7 +30,7 @@ pipeline {
 
         stage('Deploy') {
             steps {
-                sh '''
+                sh '''#!/bin/bash
                     set -o pipefail
 
                     docker save cloud-project-app | ssh cloudadmin@10.89.36.58 'docker load'
