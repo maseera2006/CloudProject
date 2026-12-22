@@ -30,15 +30,26 @@ pipeline {
 
         stage('Deploy') {
             steps {
-                sh 'docker rm -f cloud-project-deployed || true'
-                sh 'docker run -d --name cloud-project-deployed -p 5001:5000 cloud-project-app'
+                sh '''
+                    set -o pipefail
+
+                    docker save cloud-project-app | ssh cloudadmin@10.89.36.58 'docker load'
+
+                    ssh cloudadmin@10.89.36.58 '
+                        docker rm -f cloud-project-deployed || true
+                        docker run -d --name cloud-project-deployed -p 5001:5000 cloud-project-app
+                    '
+                '''
             }
         }
 
         stage('Verify Deployment') {
             steps {
-                sh 'docker ps'
-                echo 'Application deployed successfully!'
+                sh '''
+                    ssh cloudadmin@10.89.36.58 'docker ps'
+                    ssh cloudadmin@10.89.36.58 'curl -f http://localhost:5001'
+                '''
+                echo 'Application deployed successfully on Ubuntu private server!'
             }
         }
     }
