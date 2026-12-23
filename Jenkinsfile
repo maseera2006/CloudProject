@@ -4,10 +4,15 @@ pipeline {
 
     environment {
         APP_PORT = ''
+        IMAGE_NAME = 'cloud-project-app'
+        CONTAINER_NAME = 'cloud-project-deployed'
+        UBUNTU_HOST = 'cloudadmin@192.168.0.117'
+        HOST_PORT = '5001'
     }
 
     stages {
-        stage('Checkout') {
+
+        stage('Checkout Application') {
             steps {
                 sh '''
                     if ! echo "$REPO_URL" | grep -Eq '^https://github[.]com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/?$'; then
@@ -18,108 +23,81 @@ pipeline {
                     rm -rf app-source
                     git clone --depth 1 "$REPO_URL" app-source
 
-                    if [ ! -f app-source/Dockerfile ]; then
-                        echo "Error: Repository must contain a Dockerfile"
-                        exit 1
-                    fi
+                    echo "Application repository downloaded."
                 '''
             }
         }
 
-        stage('Detect Application Port') {
+        stage('Prepare Repository') {
             steps {
+                sh '''
+                    python3 prepare_repository.py app-source deployment-metadata.json
+                '''
+
                 script {
                     def detectedPort = sh(
                         script: '''
-                            python3 - <<'PY'
-import re
-from pathlib import Path
-
-root = Path("app-source")
-port = None
-
-# First check Dockerfile EXPOSE.
-dockerfile = root / "Dockerfile"
-if dockerfile.exists():
-    for line in dockerfile.read_text(errors="ignore").splitlines():
-        match = re.match(r"\\s*EXPOSE\\s+(\\d+)", line, re.I)
-        if match:
-            port = match.group(1)
-            break
-
-# If not found, inspect common Python application files.
-if not port:
-    for file in root.rglob("*.py"):
-        if any(part.startswith(".") or part in
-               {"venv", ".venv", "__pycache__", "site-packages"}
-               for part in file.parts):
-            continue
-
-        try:
-            content = file.read_text(errors="ignore")
-        except OSError:
-            continue
-
-        patterns = [
-            r"app[.]run[(][^)]*port *= *([0-9]+)",
-            r"run[(][^)]*port *= *([0-9]+)"
-        ]
-        for pattern in patterns:
-            match = re.search(pattern, content, re.S)
-            if match:
-                port = match.group(1)
-                break
-
-        if port:
-            break
-
-if not port:
-    raise SystemExit(
-        "Could not detect application port. "
-        "Please configure the port explicitly."
-    )
-
-print(port)
-PY
+                            python3 -c 'import json; print(json.load(open("deployment-metadata.json"))["application_port"])'
                         ''',
                         returnStdout: true
                     ).trim()
 
                     env.APP_PORT = detectedPort
-                    echo "Detected application port: ${env.APP_PORT}"
+
+                    echo "Application port: ${env.APP_PORT}"
                 }
+
+                sh '''
+                    echo "Generated or existing Dockerfile:"
+                    cat app-source/Dockerfile
+
+                    echo "Deployment metadata:"
+                    cat deployment-metadata.json
+                '''
             }
         }
 
         stage('Build') {
             steps {
-                sh 'docker build -t cloud-project-app ./app-source'
+                sh '''
+                    docker build -t "$IMAGE_NAME" ./app-source
+                '''
             }
         }
 
         stage('Test') {
             steps {
                 sh '''
-                    if docker run --rm --entrypoint sh cloud-project-app -c 'command -v pytest >/dev/null 2>&1'; then
+                    if docker run --rm --entrypoint sh "$IMAGE_NAME" -c 'command -v pytest >/dev/null 2>&1'; then
                         echo "Pytest found. Running tests..."
-                        docker run --rm cloud-project-app pytest -v
+
+                        docker run --rm --entrypoint pytest "$IMAGE_NAME" -v
                     else
-                        echo "Pytest not found. Tests skipped."
+                        echo "Pytest unavailable. Automated tests skipped."
                     fi
                 '''
             }
         }
 
-        stage('Deploy') {
+        stage('Deploy to Private Cloud') {
             steps {
                 sh '''
                     set -o pipefail
 
-                    docker save cloud-project-app | ssh cloudadmin@192.168.0.117 'docker load'
+                    echo "Transferring Docker image to Ubuntu..."
 
-                    ssh cloudadmin@192.168.0.117 "
-                        docker rm -f cloud-project-deployed || true
-                        docker run -d --restart unless-stopped --name cloud-project-deployed -p 5001:${APP_PORT} cloud-project-app
+                    docker save "$IMAGE_NAME" | ssh "$UBUNTU_HOST" 'docker load'
+
+                    echo "Starting application on Ubuntu..."
+
+                    ssh "$UBUNTU_HOST" "
+                        docker rm -f $CONTAINER_NAME || true
+
+                        docker run -d \
+                            --restart unless-stopped \
+                            --name $CONTAINER_NAME \
+                            -p $HOST_PORT:$APP_PORT \
+                            $IMAGE_NAME
                     "
                 '''
             }
@@ -128,10 +106,17 @@ PY
         stage('Verify Deployment') {
             steps {
                 sh '''
-                    ssh cloudadmin@192.168.0.117 'docker ps'
+                    echo "Checking deployed container..."
+
+                    ssh "$UBUNTU_HOST" 'docker ps'
+
                     sleep 5
-                    ssh cloudadmin@192.168.0.117 'curl -f http://localhost:5001'
+
+                    echo "Testing application response..."
+
+                    ssh "$UBUNTU_HOST" 'curl -f --max-time 15 http://localhost:5001/'
                 '''
+
                 echo 'Application deployed and verified on Ubuntu private server!'
             }
         }
