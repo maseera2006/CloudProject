@@ -64,7 +64,6 @@ if not port:
             r"\bapp\s*\.\s*run\s*\([^)]*?\bport\s*=\s*(\d+)",
             r"\brun\s*\([^)]*?\bport\s*=\s*(\d+)"
         ]
-
         for pattern in patterns:
             match = re.search(pattern, content, re.S)
             if match:
