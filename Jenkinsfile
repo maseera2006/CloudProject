@@ -61,8 +61,8 @@ if not port:
             continue
 
         patterns = [
-            r"\bapp\s*\.\s*run\s*\([^)]*?\bport\s*=\s*(\d+)",
-            r"\brun\s*\([^)]*?\bport\s*=\s*(\d+)"
+            r"app[.]run[(][^)]*port *= *([0-9]+)",
+            r"run[(][^)]*port *= *([0-9]+)"
         ]
         for pattern in patterns:
             match = re.search(pattern, content, re.S)
