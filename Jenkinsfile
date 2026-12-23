@@ -1,3 +1,4 @@
+
 pipeline {
     agent any
 
@@ -12,6 +13,11 @@ pipeline {
 
                     rm -rf app-source
                     git clone --depth 1 "$REPO_URL" app-source
+
+                    if [ ! -f app-source/Dockerfile ]; then
+                        echo "Error: Repository must contain a Dockerfile"
+                        exit 1
+                    fi
                 '''
             }
         }
@@ -24,7 +30,15 @@ pipeline {
 
         stage('Test') {
             steps {
-                sh 'docker run --rm cloud-project-app pytest -v'
+                sh '''
+                    if docker run --rm --entrypoint sh cloud-project-app -c 'command -v pytest >/dev/null 2>&1'; then
+                        echo "Pytest found. Running tests..."
+                        docker run --rm cloud-project-app pytest -v
+                    else
+                        echo "Pytest not found. Skipping framework-specific tests."
+                        echo "Application runtime verification will be performed after deployment."
+                    fi
+                '''
             }
         }
 
@@ -33,11 +47,11 @@ pipeline {
                 sh '''#!/bin/bash
                     set -o pipefail
 
-                    docker save cloud-project-app | ssh cloudadmin@10.89.36.58 'docker load'
+                    docker save cloud-project-app | ssh cloudadmin@192.168.0.117 'docker load'
 
-                    ssh cloudadmin@10.89.36.58 '
+                    ssh cloudadmin@192.168.0.117 '
                         docker rm -f cloud-project-deployed || true
-                        docker run -d --name cloud-project-deployed -p 5001:5000 cloud-project-app
+                        docker run -d --restart unless-stopped --name cloud-project-deployed -p 5001:5000 cloud-project-app
                     '
                 '''
             }
@@ -46,8 +60,8 @@ pipeline {
         stage('Verify Deployment') {
             steps {
                 sh '''
-                    ssh cloudadmin@10.89.36.58 'docker ps'
-                    ssh cloudadmin@10.89.36.58 'curl -f http://localhost:5001'
+                    ssh cloudadmin@192.168.0.117 'docker ps'
+                    ssh cloudadmin@192.168.0.117 'curl -f http://localhost:5001'
                 '''
                 echo 'Application deployed successfully on Ubuntu private server!'
             }
