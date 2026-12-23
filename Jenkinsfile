@@ -3,7 +3,6 @@ pipeline {
     agent any
 
     environment {
-        APP_PORT = ''
         IMAGE_NAME = 'cloud-project-app'
         CONTAINER_NAME = 'cloud-project-deployed'
         UBUNTU_HOST = 'cloudadmin@192.168.0.117'
@@ -33,19 +32,6 @@ pipeline {
                 sh '''
                     python3 prepare_repository.py app-source deployment-metadata.json
                 '''
-
-                script {
-                    def detectedPort = sh(
-                        script: '''
-                            python3 -c 'import json; print(json.load(open("deployment-metadata.json"))["application_port"])'
-                        ''',
-                        returnStdout: true
-                    ).trim()
-
-                    env.APP_PORT = detectedPort
-
-                    echo "Application port: ${env.APP_PORT}"
-                }
 
                 sh '''
                     echo "Generated or existing Dockerfile:"
@@ -79,10 +65,22 @@ pipeline {
             }
         }
 
+        
         stage('Deploy to Private Cloud') {
             steps {
                 sh '''
+                    set -e
                     set -o pipefail
+
+                    # Read the application port directly from metadata.
+                    APP_PORT=$(python3 -c 'import json; print(json.load(open("deployment-metadata.json"))["application_port"])')
+
+                    echo "Application container port: $APP_PORT"
+
+                    if ! echo "$APP_PORT" | grep -Eq '^[0-9]+$'; then
+                        echo "Invalid application port."
+                        exit 1
+                    fi
 
                     echo "Transferring Docker image to Ubuntu..."
 
@@ -99,9 +97,12 @@ pipeline {
                             -p $HOST_PORT:$APP_PORT \
                             $IMAGE_NAME
                     "
+
+                    echo "Deployment command completed."
                 '''
             }
         }
+
 
         stage('Verify Deployment') {
             steps {
