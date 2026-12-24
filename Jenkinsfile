@@ -55,30 +55,42 @@ pipeline {
             }
         }
 
+        
         stage('Container Smoke Test') {
             steps {
                 sh '''
                     set -eu
                     APP_PORT=$(python3 -c 'import json; print(json.load(open("deployment-metadata.json"))["application_port"])')
+
                     docker rm -f cloud-project-smoke-test >/dev/null 2>&1 || true
-                    docker run -d --name cloud-project-smoke-test -p "127.0.0.1::${APP_PORT}" "$IMAGE_NAME:$BUILD_NUMBER"
-                    cleanup() { docker rm -f cloud-project-smoke-test >/dev/null 2>&1 || true; }
+
+                    cleanup() {
+                        docker rm -f cloud-project-smoke-test >/dev/null 2>&1 || true
+                    }
                     trap cleanup EXIT
-                    HOST_PORT_LOCAL=$(docker port cloud-project-smoke-test "${APP_PORT}/tcp" | sed 's/.*://')
+
+                    docker run -d --name cloud-project-smoke-test "$IMAGE_NAME:$BUILD_NUMBER"
+
                     READY=0
                     for attempt in $(seq 1 20); do
-                        if curl -sS --max-time 2 "http://127.0.0.1:${HOST_PORT_LOCAL}/" -o /dev/null; then READY=1; break; fi
+                        if docker exec cloud-project-smoke-test wget -q -O /dev/null "http://127.0.0.1:${APP_PORT}/"; then
+                            READY=1
+                            break
+                        fi
                         sleep 2
                     done
+
                     if [ "$READY" -ne 1 ]; then
-                        echo "Container did not respond over HTTP. Recent logs:"
+                        echo "Container HTTP smoke test failed. Recent logs:"
                         docker logs cloud-project-smoke-test || true
                         exit 1
                     fi
+
                     echo "Container HTTP smoke test passed."
                 '''
             }
         }
+
 
         stage('Transfer Image') {
             steps {
