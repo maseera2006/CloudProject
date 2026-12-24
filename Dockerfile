@@ -1,19 +1,14 @@
+FROM python:3.12-slim
 
-FROM python:3.14-slim
-
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 WORKDIR /app
 
-COPY requirements.txt .
-
+COPY requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt
 
-COPY app.py .
-COPY analyzer.py .
+COPY app.py analyzer.py dockerfile_generator.py ./
 COPY templates ./templates
 COPY static ./static
-COPY test_app.py .
-COPY dockerfile_generator.py .
 
 EXPOSE 5000
-
-CMD ["python", "app.py"]
+CMD ["gunicorn", "--bind", "0.0.0.0:5000", "--workers", "2", "--timeout", "120", "app:app"]

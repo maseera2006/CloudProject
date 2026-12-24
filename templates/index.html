@@ -1,26 +1,43 @@
-
-<!DOCTYPE html>
-<html>
+<!doctype html>
+<html lang="en">
 <head>
-    <title>Hybrid Cloud Deployment Platform</title>
-    <link rel="stylesheet" href="/static/style.css">
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>CloudDeploy</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
 </head>
 <body>
-
-    <h1>Hybrid Cloud Deployment Platform</h1>
-
-    <p>Deploy your applications through an automated CI/CD pipeline.</p>
-
-    <h3>Deploy a Repository</h3>
-
-    <input type="text" id="repoUrl"
-           placeholder="Enter GitHub repository URL">
-
-    <button onclick="deploy()">Deploy</button>
-
-    <p id="message"></p>
-
-    <script src="/static/script.js"></script>
-
+  <main class="container">
+    <header><h1>CloudDeploy</h1><p>Build and deploy public GitHub applications through Jenkins</p></header>
+    <section class="panel">
+      <h2>Deploy a repository</h2>
+      <form id="deployForm">
+        <label for="repoUrl">GitHub repository URL</label>
+        <input id="repoUrl" type="url" placeholder="https://github.com/username/repository" required>
+        <fieldset><legend>Deployment target</legend>
+          <label class="choice"><input type="radio" name="target" value="public"> Public cloud</label>
+          <label class="choice"><input type="radio" name="target" value="private" checked> Private cloud</label>
+          <label class="choice"><input type="radio" name="target" value="hybrid"> Hybrid cloud</label>
+        </fieldset>
+        <p class="hint">Private deployment is configured first. Public and hybrid deployment become available after the AWS server is initialized; the interface will remain the same.</p>
+        <button id="deployButton" type="submit">Deploy</button>
+      </form>
+      <p id="message" role="status"></p>
+    </section>
+    <section class="panel" id="pipelinePanel" hidden>
+      <h2>CI/CD pipeline</h2>
+      <p id="pipelineState">Waiting for Jenkins...</p>
+      <p id="stageHint" class="hint">Live output is fetched from the actual Jenkins build console.</p>
+      <pre id="pipelineLog" aria-live="polite">Pipeline output will appear here.</pre>
+      <div class="deployment-details">
+        <p><strong>Build:</strong> <span id="buildNumber">—</span></p>
+        <p><strong>Status:</strong> <span id="buildResult">—</span></p>
+        <p><strong>Deployed port:</strong> <span id="appPort">—</span></p>
+        <p><strong>Application URL:</strong> <a id="appUrl" target="_blank" rel="noopener" hidden></a><span id="urlUnavailable">Available after successful deployment</span></p>
+        <p id="secondaryUrlRow" hidden><strong>Second target:</strong> <a id="secondaryAppUrl" target="_blank" rel="noopener"></a></p>
+      </div>
+    </section>
+  </main>
+  <script src="{{ url_for('static', filename='script.js') }}"></script>
 </body>
 </html>

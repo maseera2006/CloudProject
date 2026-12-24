@@ -1,0 +1,32 @@
+PRIVATE-FIRST REFINED BUILD
+
+Changes in this package:
+- Final minimal dashboard retains Public, Private and Hybrid choices.
+- Public/Hybrid requests are rejected until AWS configuration is supplied; the UI layout is already final and does not need redesign for AWS later.
+- Jenkins private VM address is configured through PRIVATE_UBUNTU_HOST, not hard-coded in Jenkinsfile.
+- Dashboard requires PRIVATE_SERVER_HOST for private deployment and uses the host port reported by Jenkins to build the application URL.
+- Hybrid success returns separate private and public URLs.
+- Added /health endpoint.
+- Dashboard Dockerfile no longer references a missing test_app.py and uses Gunicorn.
+- Jenkins status endpoint validates the returned queue/build URL against the configured Jenkins host.
+- Added repository and dashboard tests.
+
+Validation performed in this build environment:
+- Python syntax compilation passed for all Python modules and tests.
+- 4 repository analyzer/preparation tests passed.
+- Flask route tests are included but could not be executed here because Flask is not installed in this isolated environment and package downloads are unavailable.
+- JavaScript syntax check was run when Node.js was available.
+- Jenkins/Groovy parsing and real Jenkins-to-Ubuntu deployment were not run; those require your Jenkins instance, SSH identity and private VM.
+
+Before the first private deployment:
+1. Confirm the private Ubuntu VM's current IP.
+2. Set PRIVATE_UBUNTU_HOST in Jenkins as username@VM_IP.
+3. Set PRIVATE_SERVER_HOST in the dashboard environment to the VM IP reachable from your browser.
+4. Ensure Jenkins has SSH key-based access to the VM and Docker access; the remote Linux user must be allowed to run Docker.
+5. Configure JENKINS_USER and JENKINS_TOKEN for the dashboard.
+
+Security and compatibility:
+- Existing repository Dockerfiles are used as supplied. Docker build executes their instructions; deploy only repositories you trust.
+- Automatic detection is best-effort for common repository layouts, not a guarantee for arbitrary repositories. Monorepos, multi-service apps, databases, private dependencies, custom build steps, unusual entry points and non-web programs may need manual configuration.
+- Do not commit Jenkins tokens, SSH private keys, .env files or other secrets.
+- This is a learning/demo platform, not a hardened multi-tenant service. Do not expose Jenkins or the dashboard publicly without authentication, authorization, CSRF protection, rate limiting, secret management and isolation.

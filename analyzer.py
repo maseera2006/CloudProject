@@ -1,247 +1,146 @@
-
-import os
+"""Best-effort repository detector for common deployable application projects."""
 import json
+import os
 import re
-import tomllib
 from pathlib import Path
 
-
-IGNORED_FOLDERS = {
-    ".git", "venv", ".venv", "node_modules",
-    "__pycache__", ".pytest_cache", "dist", "build",
-    "repositories", ".idea", ".vscode", "coverage"
-}
-
-DEPENDENCY_FILES = [
-    "requirements.txt", "pyproject.toml", "Pipfile",
-    "package.json", "pom.xml", "build.gradle",
-    "build.gradle.kts", "go.mod", "Cargo.toml"
-]
+IGNORED = {'.git', '.venv', 'venv', 'node_modules', '__pycache__', '.pytest_cache',
+           '.mypy_cache', '.idea', '.vscode', 'coverage', '.next', 'dist', 'build',
+           'target', 'bin', 'obj', '.terraform', '.gradle'}
 
 
-def read_file(path):
+def read(path):
     try:
-        return Path(path).read_text(encoding="utf-8", errors="ignore")
-    except (OSError, UnicodeError):
-        return ""
+        return Path(path).read_text(encoding='utf-8', errors='ignore')
+    except OSError:
+        return ''
+
+
+def _root_files(files):
+    return {Path(f).name for f in files if '/' not in f}
 
 
 def analyze_repository(repo_path):
+    root = Path(repo_path).resolve()
+    if not root.is_dir():
+        raise RuntimeError(f'Repository folder not found: {root}')
 
-    root = Path(repo_path)
-
+    files = []
+    for current, dirs, names in os.walk(root):
+        dirs[:] = [d for d in dirs if d not in IGNORED]
+        for name in names:
+            if name.lower() in {'.env', '.env.local', '.env.production'}:
+                continue
+            files.append((Path(current) / name).relative_to(root).as_posix())
+    names = _root_files(files)
     result = {
-        "language": "Unknown",
-        "framework": "Unknown",
-        "dependency_file": None,
-        "dockerfile_exists": False,
-        "entry_point": None,
-        "port": None,
-        "port_source": None,
-        "start_script": None,
-        "project_files": []
+        'language': 'Unknown', 'framework': 'Unknown', 'dependency_file': None,
+        'dockerfile_exists': 'Dockerfile' in names, 'entry_point': None,
+        'port': None, 'port_source': None, 'start_script': None, 'build_script': None,
+        'package_manager': None, 'build_output_dir': None, 'project_files': files,
+        'notes': []
     }
 
-    # Collect project files
-    for current_root, directories, filenames in os.walk(root):
-
-        directories[:] = [
-            folder for folder in directories
-            if folder not in IGNORED_FOLDERS
-        ]
-
-        for filename in filenames:
-            if filename == ".env":
-                continue
-
-            full_path = Path(current_root) / filename
-            relative_path = full_path.relative_to(root).as_posix()
-
-            result["project_files"].append(relative_path)
-
-    files = set(result["project_files"])
-
-    # Detect Dockerfile
-    dockerfiles = [
-        file for file in files
-        if Path(file).name.lower() == "dockerfile"
-    ]
-
-    result["dockerfile_exists"] = bool(dockerfiles)
-
-    # Detect programming language
-    if any(f.endswith(".py") for f in files) or any(
-        f.endswith(("requirements.txt", "pyproject.toml", "Pipfile"))
-        for f in files
-    ):
-        result["language"] = "Python"
-
-    elif "package.json" in files or any(
-        f.endswith((".js", ".jsx", ".ts", ".tsx")) for f in files
-    ):
-        result["language"] = "JavaScript"
-
-    elif "pom.xml" in files or any(
-        f.endswith(".java") for f in files
-    ):
-        result["language"] = "Java"
-
-    elif "go.mod" in files:
-        result["language"] = "Go"
-
-    elif "Cargo.toml" in files:
-        result["language"] = "Rust"
-
-    # Detect dependency file
-    for dependency in DEPENDENCY_FILES:
-        if dependency in files:
-            result["dependency_file"] = dependency
-            break
-
-    # Read root dependency files
-    requirements = read_file(root / "requirements.txt").lower()
-    pyproject_text = read_file(root / "pyproject.toml").lower()
-
-    package = {}
-
-    if (root / "package.json").exists():
+    # Node.js projects: inspect root manifest and lockfiles.
+    package_path = root / 'package.json'
+    if package_path.exists():
         try:
-            package = json.loads(read_file(root / "package.json"))
-        except json.JSONDecodeError:
-            package = {}
+            package = json.loads(read(package_path))
+        except (json.JSONDecodeError, TypeError):
+            raise RuntimeError('package.json is invalid JSON; cannot safely determine Node.js build commands.')
+        scripts = package.get('scripts') or {}
+        deps = {**(package.get('dependencies') or {}), **(package.get('devDependencies') or {})}
+        result.update(language='JavaScript', dependency_file='package.json',
+                      start_script=scripts.get('start'), build_script=scripts.get('build'))
+        if 'pnpm-lock.yaml' in names:
+            manager = 'pnpm'
+        elif 'yarn.lock' in names:
+            manager = 'yarn'
+        elif {'bun.lock', 'bun.lockb'} & names:
+            manager = 'bun'
+        else:
+            manager = 'npm'
+        result['package_manager'] = manager
+        if 'next' in deps:
+            framework = 'Next.js'
+        elif '@angular/core' in deps:
+            framework = 'Angular'
+        elif 'vue' in deps:
+            framework = 'Vue'
+        elif 'react-scripts' in deps:
+            framework = 'Create React App'
+        elif 'vite' in deps:
+            framework = 'Vite'
+        elif 'react' in deps:
+            framework = 'React'
+        elif 'express' in deps:
+            framework = 'Express'
+        elif 'fastify' in deps:
+            framework = 'Fastify'
+        elif '@nestjs/core' in deps:
+            framework = 'NestJS'
+        else:
+            framework = 'Node.js'
+        result['framework'] = framework
+        if framework in {'Vite', 'Create React App', 'React', 'Vue', 'Angular'} and scripts.get('build'):
+            result['build_output_dir'] = 'build' if framework == 'Create React App' else 'dist'
+            result.update(port=80, port_source='static site')
+        else:
+            result['port'] = 3000
+            candidates = ('server.js', 'app.js', 'index.js', 'main.js', 'server.ts', 'src/main.ts')
+            result['entry_point'] = next((x for x in candidates if x in files), package.get('main'))
+            if not scripts.get('start') and not result['entry_point']:
+                result['notes'].append('No start script or recognized Node.js entry point was found.')
 
-    # Detect Python framework
-    if result["language"] == "Python":
+    # Python: requirements are optional; standard-library-only projects are supported.
+    elif ('pyproject.toml' in names or 'requirements.txt' in names or 'Pipfile' in names
+          or any(f.endswith('.py') for f in files)):
+        result.update(language='Python', port=8000)
+        result['dependency_file'] = next((x for x in ('requirements.txt', 'pyproject.toml', 'Pipfile', 'setup.py') if x in names), None)
+        manifests = '\n'.join(read(root / x) for x in ('requirements.txt', 'pyproject.toml', 'Pipfile', 'setup.py') if (root / x).exists()).lower()
+        all_python = '\n'.join(read(root / f) for f in files if f.endswith('.py'))[:500000]
+        if 'fastapi' in manifests or re.search(r'from\s+fastapi\s+import|import\s+fastapi', all_python):
+            result.update(framework='FastAPI', port=8000)
+        elif 'flask' in manifests or re.search(r'from\s+flask\s+import|import\s+flask', all_python):
+            result.update(framework='Flask', port=8000)
+        elif 'django' in manifests or 'manage.py' in names:
+            result.update(framework='Django', port=8000)
+        else:
+            result['framework'] = 'Python'
+        candidates = ('manage.py', 'app.py', 'main.py', 'server.py', 'run.py', 'wsgi.py', 'asgi.py')
+        matches = [f for f in files if Path(f).name in candidates]
+        result['entry_point'] = sorted(matches, key=lambda x: (x.count('/'), candidates.index(Path(x).name)))[0] if matches else None
+        if not result['entry_point'] and result['framework'] == 'Python':
+            result['notes'].append('No conventional Python entry point found; a custom start command may be required.')
 
-        python_dependencies = requirements + "\n" + pyproject_text
+    elif 'pom.xml' in names or 'build.gradle' in names or 'build.gradle.kts' in names or any(f.endswith('.java') for f in files):
+        pom = read(root / 'pom.xml').lower()
+        gradle = read(root / 'build.gradle') + read(root / 'build.gradle.kts')
+        dep = 'pom.xml' if 'pom.xml' in names else ('build.gradle' if 'build.gradle' in names else ('build.gradle.kts' if 'build.gradle.kts' in names else None))
+        result.update(language='Java', framework='Spring Boot' if 'spring-boot' in pom + gradle.lower() else 'Java', dependency_file=dep, port=8080)
+        if dep is None:
+            result['notes'].append('Java source found without Maven or Gradle metadata; automatic build may not be possible.')
+    elif 'go.mod' in names:
+        result.update(language='Go', framework='Go', dependency_file='go.mod', port=8080)
+    elif 'Cargo.toml' in names:
+        result.update(language='Rust', framework='Rust', dependency_file='Cargo.toml', port=8080)
+    elif 'composer.json' in names or any(f.endswith('.php') for f in files):
+        result.update(language='PHP', framework='Laravel' if 'artisan' in names else 'PHP', dependency_file='composer.json' if 'composer.json' in names else None, port=80)
+    elif 'Gemfile' in names or any(f.endswith('.rb') for f in files):
+        result.update(language='Ruby', framework='Rails' if 'config.ru' in names or 'rails' in read(root / 'Gemfile').lower() else 'Ruby', dependency_file='Gemfile' if 'Gemfile' in names else None, port=3000)
+    else:
+        csproj = next((f for f in files if f.endswith('.csproj')), None)
+        if csproj:
+            result.update(language='C#', framework='ASP.NET Core', dependency_file=csproj, entry_point=csproj, port=8080)
+        elif any(f.lower() == 'index.html' for f in files):
+            result.update(language='HTML', framework='Static HTML', entry_point=next(f for f in files if Path(f).name.lower() == 'index.html'), port=80, port_source='static site')
+            result['notes'].append('Static HTML detected; no build step is required.')
 
-        if "fastapi" in python_dependencies:
-            result["framework"] = "FastAPI"
-
-        elif "flask" in python_dependencies:
-            result["framework"] = "Flask"
-
-        elif "django" in python_dependencies:
-            result["framework"] = "Django"
-
-    # Detect JavaScript framework
-    elif result["language"] == "JavaScript":
-
-        dependencies = {
-            **package.get("dependencies", {}),
-            **package.get("devDependencies", {})
-        }
-
-        if "next" in dependencies:
-            result["framework"] = "Next.js"
-
-        elif "express" in dependencies:
-            result["framework"] = "Express"
-
-        elif "react" in dependencies:
-            result["framework"] = "React"
-
-        result["start_script"] = package.get(
-            "scripts", {}
-        ).get("start")
-
-    # Detect Java framework
-    elif result["language"] == "Java":
-
-        pom_content = read_file(root / "pom.xml").lower()
-
-        if "spring-boot" in pom_content:
-            result["framework"] = "Spring Boot"
-
-    # Detect entry point
-    entry_candidates = [
-        "app.py", "main.py", "server.py", "run.py",
-        "manage.py", "wsgi.py", "asgi.py",
-        "server.js", "index.js", "app.js",
-        "server.ts", "index.ts", "Main.java"
-    ]
-
-    for candidate in entry_candidates:
-        matches = [
-            file for file in files
-            if Path(file).name == candidate
-        ]
-
-        if matches:
-            result["entry_point"] = sorted(matches)[0]
-            break
-
-    # Detect application port from existing Dockerfile
-    for dockerfile in dockerfiles:
-
-        content = read_file(root / dockerfile)
-
-        match = re.search(
-            r"^\s*EXPOSE\s+(\d+)",
-            content,
-            re.IGNORECASE | re.MULTILINE
-        )
-
+    # Dockerfile EXPOSE is the best available declared internal port hint.
+    dockerfile = root / 'Dockerfile'
+    if dockerfile.exists():
+        match = re.search(r'^\s*EXPOSE\s+(\d+)', read(dockerfile), re.I | re.M)
         if match:
-            result["port"] = int(match.group(1))
-            result["port_source"] = "Dockerfile"
-            break
-
-    # Detect port in Python applications
-    if result["port"] is None and result["language"] == "Python":
-
-        for file in sorted(files):
-
-            if not file.endswith(".py"):
-                continue
-
-            content = read_file(root / file)
-
-            patterns = [
-                r"\bapp\s*\.\s*run\s*\([^)]*?\bport\s*=\s*(\d+)",
-                r"\buvicorn\.run\s*\([^)]*?\bport\s*=\s*(\d+)",
-                r"\bport\s*=\s*(\d+)"
-            ]
-
-            for pattern in patterns:
-
-                match = re.search(
-                    pattern, content, re.DOTALL
-                )
-
-                if match:
-                    result["port"] = int(match.group(1))
-                    result["port_source"] = "Application code"
-                    break
-
-            if result["port"] is not None:
-                break
-
-    # Detect JavaScript application port
-    if result["port"] is None and result["language"] == "JavaScript":
-
-        for file in sorted(files):
-
-            if not file.endswith((".js", ".ts")):
-                continue
-
-            content = read_file(root / file)
-
-            patterns = [
-                r"\.listen\s*\(\s*(\d+)",
-                r"\bport\s*[:=]\s*(\d+)"
-            ]
-
-            for pattern in patterns:
-
-                match = re.search(pattern, content)
-
-                if match:
-                    result["port"] = int(match.group(1))
-                    result["port_source"] = "Application code"
-                    break
-
-            if result["port"] is not None:
-                break
-
+            result['port'] = int(match.group(1))
+            result['port_source'] = 'Dockerfile'
     return result
